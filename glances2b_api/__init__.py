@@ -152,7 +152,6 @@ class Glances:
                 sensor_type = sensor.get("type")
                 if label is None or sensor_type is None:
                     continue
-                # Preserve original shape: {label: {type: value}} (last value wins per type/label).
                 sensor_data["sensors"].setdefault(label, {})[sensor_type] = sensor.get("value")
 
         mem = self.data.get("mem")
@@ -244,7 +243,6 @@ class Glances:
                     if tx_bytes is not None and time_since_update:
                         tx = round(tx_bytes / time_since_update)
                 else:
-                    # New network sensors in Glances v4+
                     rx = network.get("bytes_recv_rate_per_sec")
                     tx = network.get("bytes_sent_rate_per_sec")
 
@@ -258,15 +256,12 @@ class Glances:
 
         containers_data: list[Any] | None = None
         if self.version <= 3:
-            # Glances v3 and earlier provide a dict, with containers inside a list in this dict.
-            # Key is "dockers" in 3.3 and before, and "containers" in 3.4.
             docker_section = self.data.get("dockers") or self.data.get("containers")
             if isinstance(docker_section, dict):
                 raw_containers = docker_section.get("containers")
                 if isinstance(raw_containers, list):
                     containers_data = raw_containers
         else:
-            # Glances v4+ provides a list of containers.
             raw_containers = self.data.get("containers")
             if isinstance(raw_containers, list):
                 containers_data = raw_containers
@@ -322,7 +317,6 @@ class Glances:
                 }
                 container_list.append(json.dumps(container_dict))
 
-            # Keep the original JSON-string payload shape for compatibility.
             sensor_data["containers"] = {"containerslist": json.dumps(container_list)}
 
         raid = self.data.get("raid")
@@ -330,8 +324,49 @@ class Glances:
             sensor_data["raid"] = raid
 
         uptime = self.data.get("uptime")
-        if uptime is not None:
+        if isinstance(uptime, str):
             sensor_data["uptime"] = uptime
+        elif isinstance(uptime, dict):
+            # Some Glances versions return uptime as a dict; normalize to an ISO 8601
+            # duration string because the HA coordinator parses it with parse_duration().
+            seconds = uptime.get("seconds")
+            days_val = uptime.get("days")
+            hours_val = uptime.get("hours")
+            minutes_val = uptime.get("minutes")
+            if any(isinstance(v, (int, float)) for v in (days_val, hours_val, minutes_val)):
+                total = (
+                    int(days_val or 0) * 86400
+                    + int(hours_val or 0) * 3600
+                    + int(minutes_val or 0) * 60
+                    + int(seconds or 0)
+                )
+            elif isinstance(seconds, (int, float)):
+                total = int(seconds)
+            else:
+                total = None
+                for key in ("uptime_seconds", "value"):
+                    val = uptime.get(key)
+                    if isinstance(val, (int, float)):
+                        total = int(val)
+                        break
+            if total is not None:
+                total = max(total, 0)
+                days, rem = divmod(total, 86400)
+                hours, rem = divmod(rem, 3600)
+                minutes, secs = divmod(rem, 60)
+                sensor_data["uptime"] = f"P{days}DT{hours}H{minutes}M{secs}S"
+            else:
+                for key in ("uptime", "text"):
+                    val = uptime.get(key)
+                    if isinstance(val, str) and val:
+                        sensor_data["uptime"] = val
+                        break
+        elif isinstance(uptime, (int, float)):
+            total = max(int(uptime), 0)
+            days, rem = divmod(total, 86400)
+            hours, rem = divmod(rem, 3600)
+            minutes, secs = divmod(rem, 60)
+            sensor_data["uptime"] = f"P{days}DT{hours}H{minutes}M{secs}S"
 
         gpu = self.data.get("gpu")
         if isinstance(gpu, list):
