@@ -20,7 +20,7 @@ class Glances:
         self,
         host: str = "localhost",
         port: int = 61208,
-        version: int = 4,
+        version: int = 5,
         ssl: bool = False,
         verify_ssl: bool = True,
         username: str | None = None,
