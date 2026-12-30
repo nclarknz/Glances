@@ -320,7 +320,24 @@ class Glances:
             sensor_data["containers"] = {"containerslist": json.dumps(container_list)}
 
         raid = self.data.get("raid")
-        if raid is not None:
+        if isinstance(raid, dict):
+            # HA glances2 sensor.py expects raid as {label: {param: value}}.
+            # Some Glances versions return a flat dict of params for a single RAID array.
+            if raid and all(not isinstance(value, dict) for value in raid.values()):
+                label = str(raid.get("name") or raid.get("array") or "raid")
+                sensor_data["raid"] = {label: raid}
+            else:
+                sensor_data["raid"] = raid
+        elif isinstance(raid, list):
+            normalized_raid: dict[str, Any] = {}
+            for idx, item in enumerate(raid):
+                if not isinstance(item, dict):
+                    continue
+                label = str(item.get("name") or item.get("array") or f"raid{idx}")
+                normalized_raid[label] = item
+            if normalized_raid:
+                sensor_data["raid"] = normalized_raid
+        elif raid is not None:
             sensor_data["raid"] = raid
 
         uptime = self.data.get("uptime")
